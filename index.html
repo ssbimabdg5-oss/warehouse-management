@@ -108,7 +108,6 @@
     </div>
     <div class="hactions">
       <button class="btn" id="exportBtn">Export view (CSV)</button>
-      <button class="btn" id="demoBtn">Load demo data</button>
     </div>
   </div>
   <svg class="wave" viewBox="0 0 1180 34" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
@@ -193,7 +192,7 @@
       </tr></thead>
       <tbody id="tbody"></tbody>
     </table>
-    <div class="empty" id="empty">Upload your four CSV files above to begin &mdash; or click <b>Load demo data</b> to see it in action.</div>
+    <div class="empty" id="empty">Upload your four CSV files above to begin.</div>
   </div>
 
   <p class="foot">
@@ -742,34 +741,6 @@ $('exportBtn').addEventListener('click',()=>{
   a.download=(curBranch||'all')+'_stock_monitor.csv'; a.click();
 });
 
-/* demo data */
-$('demoBtn').addEventListener('click',()=>{
-  STORE.master=new Map();
-  const demo=[
-    ['Bandung','SUNCO POUCH 2 LT','Sunco',2617,0.633,2521.7,5376],
-    ['Bandung','HARMONY SABUN MANDI BUAH 70 GR (NEW)','Harmony',144.1,0.203,272.6,2357],
-    ['Bandung','AMAGO MINYAK GORENG BOTOL 750 ML @12','Amago',118.9,0.094,806.4,739],
-    ['Bandung','AMAGO MINYAK GORENG BOTOL 500ML','Amago',48.3,0.134,301.1,174],
-    ['Bandung','HARMONY SABUN MANDI BUAH CAIR POUCH 400ML','Harmony',13.6,0.61,21.5,0],
-    ['Bandung','YOA HANDSOAP 300 ML','Yoa',23.4,1.0,31.3,416],
-    ['Cirebon','SUNCO POUCH 2 LT','Sunco',410,0.40,0,820],
-    ['Cirebon','HARMONY SABUN MANDI BUAH 70 GR (NEW)','Harmony',38,0.15,0,95],
-    ['Sukabumi','SUNCO POUCH 2 LT','Sunco',300,0.35,0,1200],
-    ['Sukabumi','AMAGO MINYAK GORENG BOTOL 500ML','Amago',22,0.10,0,30],
-  ];
-  const sales=new Map(),stock=new Map(),target=new Map();
-  demo.forEach(([br,p,brand,fc,nka,tgt,st])=>{
-    if(!sales.has(br))sales.set(br,new Map());
-    sales.get(br).set(p,{qty:fc*31,nka:fc*31*nka,brand,byMonth:{'2026-05':fc*31}});
-    if(!stock.has(br))stock.set(br,new Map());
-    stock.get(br).set(p,st);
-    if(tgt>0){ if(!target.has(br))target.set(br,new Map()); target.get(br).set(p,{'2026-06':tgt*30}); }
-  });
-  STORE.sales=sales; STORE.stock=stock; STORE.target={data:target,months:['2026-05']}; STORE.salesDays=31;
-  setStatus('master',true,'demo'); setStatus('stock',true,'demo · 3 branches'); setStatus('sales',true,'demo · May · 31d'); setStatus('target',true,'demo · Bandung');
-  $('perdays').value='auto'; syncPeriodUI(); rebuild();
-});
-
 rebuild();
 </script>
 
@@ -780,13 +751,13 @@ rebuild();
    (pakai "anon / publishable" key, JANGAN pakai service_role). */
 (function(){
 const SUPABASE_URL = 'https://kgkazihrdhdskjmmsfuc.supabase.co';
-const SUPABASE_KEY = 'sb_secret_6lLOudvZJ_t17cweK7eB4A_dWs57FuC';
+const SUPABASE_KEY = 'ISI-DENGAN-PUBLISHABLE-KEY';
 const TABLE = 'csv_uploads';
 
 const $$ = id => document.getElementById(id);
 const say = (t, err) => { const b=$$('syncbadge'); b.textContent=t; b.style.color = err ? 'var(--danger)' : 'var(--hint)'; };
 
-if(!window.supabase || SUPABASE_URL.includes('YOUR-')){ say('Supabase belum dikonfigurasi (mode offline)', true); return; }
+if(!window.supabase || SUPABASE_KEY.includes('ISI-DENGAN')){ say('Supabase belum dikonfigurasi (mode offline)', true); return; }
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let ready = false;
 
