@@ -751,7 +751,7 @@ rebuild();
    (pakai "anon / publishable" key, JANGAN pakai service_role). */
 (function(){
 const SUPABASE_URL = 'https://kgkazihrdhdskjmmsfuc.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_P5ufV67op4hn40evLfa2rg_XJqP2Z-t';
+const SUPABASE_KEY = 'ISI-DENGAN-PUBLISHABLE-KEY';
 const TABLE = 'csv_uploads';
 
 const $$ = id => document.getElementById(id);
@@ -761,11 +761,50 @@ if(!window.supabase || SUPABASE_KEY.includes('ISI-DENGAN')){ say('Supabase belum
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let ready = false;
 
+/* ---- SALES: simpan ringkasan (bukan CSV mentah) di tabel app_data ---- */
+let salesFiles = [];   // nama file sales yang sudah tergabung
+function packSales(){
+  return JSON.stringify({
+    branches: [...STORE.sales].map(([b, m]) => [b, [...m]]),
+    min: STORE.salesMinD ? STORE.salesMinD.getTime() : null,
+    max: STORE.salesMaxD ? STORE.salesMaxD.getTime() : null,
+    files: salesFiles });
+}
+function unpackSales(o){
+  STORE.sales = new Map(o.branches.map(([b, a]) => [b, new Map(a)]));
+  STORE.salesMinD = o.min ? new Date(o.min) : null;
+  STORE.salesMaxD = o.max ? new Date(o.max) : null;
+  STORE.salesDays = (o.min && o.max) ? Math.max(1, Math.round((o.max - o.min) / 86400000) + 1) : null;
+  salesFiles = (o.files || []).slice();
+  STORE.salesFiles = salesFiles.length;
+  syncPeriodUI();
+}
+function salesStatus(){
+  const span = (STORE.salesMinD && STORE.salesMaxD)
+    ? ' · ' + fmtDate(STORE.salesMinD) + '→' + fmtDate(STORE.salesMaxD) + ' = ' + STORE.salesDays + 'd' : '';
+  return salesFiles.length + ' file(s) · ' + STORE.sales.size + ' branches' + span + ' (cloud)';
+}
+async function saveSalesSnapshot(){
+  const r = await sb.from('app_data').upsert(
+    { key: 'sales', value: packSales(), updated_at: new Date().toISOString() }, { onConflict: 'key' });
+  if(r.error) throw r.error;
+}
+
 window.cloudSave = async function(slot, name, text){
   if(!ready) return;
   say('Menyimpan ' + name + '…');
   try{
-    if(slot==='master' || slot==='stock'){            // slot tunggal: ganti file lama
+    if(slot === 'sales'){
+      if(salesFiles.includes(name)){
+        say('⚠ ' + name + ' sudah pernah di-upload. Muat ulang halaman; untuk mengganti, klik clear di Sales dulu.', true);
+        return;
+      }
+      salesFiles.push(name);
+      await saveSalesSnapshot();
+      say('✓ Sales tersimpan di cloud: ' + name);
+      return;
+    }
+    if(slot === 'master' || slot === 'stock'){            // slot tunggal: ganti file lama
       const r0 = await sb.from(TABLE).delete().eq('slot', slot); if(r0.error) throw r0.error;
     }
     const r = await sb.from(TABLE).upsert(
@@ -773,31 +812,62 @@ window.cloudSave = async function(slot, name, text){
       { onConflict: 'slot,file_name' });
     if(r.error) throw r.error;
     say('✓ Tersimpan di cloud: ' + name);
-  }catch(e){ say('✕ Gagal simpan: ' + (e.message||e), true); }
+  }catch(e){ say('✕ Gagal simpan: ' + (e.message || e), true); }
 };
 
 window.cloudClear = async function(slot){
   if(!ready) return;
-  const r = await sb.from(TABLE).delete().eq('slot', slot);
-  say(r.error ? '✕ Gagal hapus: ' + r.error.message : '✓ Data ' + slot + ' dihapus dari cloud', !!r.error);
+  let err = null;
+  if(slot === 'sales'){
+    salesFiles = [];
+    const r1 = await sb.from('app_data').delete().eq('key', 'sales');
+    const r2 = await sb.from(TABLE).delete().eq('slot', 'sales');
+    err = r1.error || r2.error;
+  }else{
+    err = (await sb.from(TABLE).delete().eq('slot', slot)).error;
+  }
+  say(err ? '✕ Gagal hapus: ' + err.message : '✓ Data ' + slot + ' dihapus dari cloud', !!err);
 };
 
 async function loadAll(){
   say('Memuat data dari cloud…');
-  const { data, error } = await sb.from(TABLE).select('slot,file_name,content').order('uploaded_at', { ascending: true });
-  if(error){ say('✕ Gagal memuat: ' + error.message, true); return; }
-  const fns = { master: loadMaster, stock: loadStock, sales: loadSales, target: loadTarget };
+  const q = await sb.from(TABLE).select('slot,file_name,content').neq('slot', 'sales').order('uploaded_at', { ascending: true });
+  if(q.error){ say('✕ Gagal memuat: ' + q.error.message, true); return; }
+  const snap = await sb.from('app_data').select('value').eq('key', 'sales').maybeSingle();
+  if(snap.error){ say('✕ Gagal memuat sales: ' + snap.error.message + ' (sudah menjalankan SQL terbaru?)', true); return; }
+
+  const fns = { master: loadMaster, stock: loadStock, target: loadTarget };
   let n = 0;
-  for(const slot of ['master','stock','sales','target']){
+  const showClear = slot => { const c = $$('clr-' + slot); if(c) c.style.display = 'inline'; };
+
+  for(const slot of ['master', 'stock', 'target']){
     let ok = false;
-    for(const r of data.filter(d => d.slot === slot)){
+    for(const r of q.data.filter(d => d.slot === slot)){
       try{ const info = fns[slot](parseCSV(r.content)); setStatus(slot, true, '✓ ' + info + ' (cloud)'); ok = true; n++; }
       catch(e){ setStatus(slot, false, '✕ ' + r.file_name + ': ' + e.message); }
     }
-    if(ok){ const c = $$('clr-' + slot); if(c) c.style.display = 'inline'; }
+    if(ok) showClear(slot);
   }
+
+  // SALES
+  try{
+    if(snap.data){
+      unpackSales(JSON.parse(snap.data.value));
+      setStatus('sales', true, '✓ ' + salesStatus()); showClear('sales'); n++;
+    }else{
+      // migrasi: jika sebelumnya CSV sales mentah sudah tersimpan, ringkas lalu simpan sebagai snapshot
+      const old = await sb.from(TABLE).select('file_name,content').eq('slot', 'sales').order('uploaded_at', { ascending: true });
+      if(!old.error && old.data.length){
+        for(const r of old.data){ loadSales(parseCSV(r.content)); salesFiles.push(r.file_name); }
+        await saveSalesSnapshot();
+        await sb.from(TABLE).delete().eq('slot', 'sales');
+        setStatus('sales', true, '✓ ' + salesStatus()); showClear('sales'); n++;
+      }
+    }
+  }catch(e){ setStatus('sales', false, '✕ Sales: ' + e.message); }
+
   rebuild();
-  say(n ? '✓ ' + n + ' file dimuat dari cloud' : 'Cloud masih kosong — silakan upload CSV');
+  say(n ? '✓ Data dimuat dari cloud' : 'Cloud masih kosong — silakan upload CSV');
 }
 
 ready = true;
