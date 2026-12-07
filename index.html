@@ -834,7 +834,6 @@ async function loadAll(){
   const q = await sb.from(TABLE).select('slot,file_name,content').neq('slot', 'sales').order('uploaded_at', { ascending: true });
   if(q.error){ say('✕ Gagal memuat: ' + q.error.message, true); return; }
   const snap = await sb.from('app_data').select('value').eq('key', 'sales').maybeSingle();
-  if(snap.error){ say('✕ Gagal memuat sales: ' + snap.error.message + ' (sudah menjalankan SQL terbaru?)', true); return; }
 
   const fns = { master: loadMaster, stock: loadStock, target: loadTarget };
   let n = 0;
@@ -850,8 +849,11 @@ async function loadAll(){
   }
 
   // SALES
+  let salesErr = snap.error ? 'Tabel app_data bermasalah: ' + snap.error.message + ' — jalankan supabase_setup.sql terbaru' : null;
   try{
-    if(snap.data){
+    if(salesErr){
+      setStatus('sales', false, '✕ ' + salesErr);
+    }else if(snap.data){
       unpackSales(JSON.parse(snap.data.value));
       setStatus('sales', true, '✓ ' + salesStatus()); showClear('sales'); n++;
     }else{
@@ -867,7 +869,8 @@ async function loadAll(){
   }catch(e){ setStatus('sales', false, '✕ Sales: ' + e.message); }
 
   rebuild();
-  say(n ? '✓ Data dimuat dari cloud' : 'Cloud masih kosong — silakan upload CSV');
+  if(salesErr) say('✕ ' + salesErr, true);
+  else say(n ? '✓ Data dimuat dari cloud' : 'Cloud masih kosong — silakan upload CSV');
 }
 
 ready = true;
