@@ -536,7 +536,7 @@ function wire(which, fn){
     next();
   });
 }
-wire('master',loadMaster); wire('stock',loadStock); wire('sales',loadSales); wire('target',loadTarget);
+wire('master',loadMaster); wire('stock',rows=>{ STORE.stockRaw=null; return loadStock(rows); }); wire('sales',loadSales); wire('target',loadTarget);
 
 /* ---------- clear (reset) a multi-file slot ---------- */
 function clearSlot(which){
@@ -755,7 +755,7 @@ const SUPABASE_KEY = 'sb_publishable_P5ufV67op4hn40evLfa2rg_XJqP2Z-t';
 const TABLE = 'csv_uploads';
 
 const $$ = id => document.getElementById(id);
-const say = (t, err) => { const b=$$('syncbadge'); b.textContent=t; b.style.color = err ? 'var(--danger)' : 'var(--hint)'; };
+const say = (t, err) => { const b=$$('syncbadge'); b.textContent=t; b.style.color = err ? 'var(--danger)' : 'var(--hint)'; b.style.fontWeight = err ? '600' : '400'; };
 
 if(!window.supabase || SUPABASE_KEY.includes('ISI-DENGAN')){ say('Supabase belum dikonfigurasi (mode offline)', true); return; }
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -804,14 +804,16 @@ window.cloudSave = async function(slot, name, text){
       say('✓ Sales tersimpan di cloud: ' + name);
       return;
     }
-    if(slot === 'master' || slot === 'stock'){            // slot tunggal: ganti file lama
-      const r0 = await sb.from(TABLE).delete().eq('slot', slot); if(r0.error) throw r0.error;
-    }
     const r = await sb.from(TABLE).upsert(
       { slot, file_name: name, content: text, uploaded_at: new Date().toISOString() },
-      { onConflict: 'slot,file_name' });
+      { onConflict: 'slot,file_name' }).select('file_name');
     if(r.error) throw r.error;
-    say('✓ Tersimpan di cloud: ' + name);
+    if(!r.data || !r.data.length) throw new Error('database menolak menyimpan (jalankan ulang supabase_setup.sql)');
+    if(slot === 'master' || slot === 'stock'){            // slot tunggal: hapus file lama SETELAH yang baru aman
+      const r0 = await sb.from(TABLE).delete().eq('slot', slot).neq('file_name', name);
+      if(r0.error) throw r0.error;
+    }
+    say('✓ Tersimpan di cloud: ' + name + ' (' + Math.round(text.length / 1024) + ' KB)');
   }catch(e){ say('✕ Gagal simpan: ' + (e.message || e), true); }
 };
 
@@ -842,7 +844,7 @@ async function loadAll(){
   for(const slot of ['master', 'stock', 'target']){
     let ok = false;
     for(const r of q.data.filter(d => d.slot === slot)){
-      try{ const info = fns[slot](parseCSV(r.content)); setStatus(slot, true, '✓ ' + info + ' (cloud)'); ok = true; n++; }
+      try{ if(slot === 'stock') STORE.stockRaw = null; const info = fns[slot](parseCSV(r.content)); setStatus(slot, true, '✓ ' + info + ' (cloud)'); ok = true; n++; }
       catch(e){ setStatus(slot, false, '✕ ' + r.file_name + ': ' + e.message); }
     }
     if(ok) showClear(slot);
