@@ -758,7 +758,10 @@ const $$ = id => document.getElementById(id);
 const say = (t, err) => { const b=$$('syncbadge'); b.textContent=t; b.style.color = err ? 'var(--danger)' : 'var(--hint)'; b.style.fontWeight = err ? '600' : '400'; };
 
 if(!window.supabase || SUPABASE_KEY.includes('ISI-DENGAN')){ say('Supabase belum dikonfigurasi (mode offline)', true); return; }
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  global: { fetch: (u, o) => fetch(u, { ...(o || {}), cache: 'no-store' }) }   // selalu ambil data terbaru
+});
+const fmtT = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('id-ID', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }); };
 let ready = false;
 
 /* ---- SALES: simpan ringkasan (bukan CSV mentah) di tabel app_data ---- */
@@ -804,8 +807,9 @@ window.cloudSave = async function(slot, name, text){
       say('✓ Sales tersimpan di cloud: ' + name);
       return;
     }
+    const sentAt = new Date().toISOString();
     const r = await sb.from(TABLE).upsert(
-      { slot, file_name: name, content: text, uploaded_at: new Date().toISOString() },
+      { slot, file_name: name, content: text, uploaded_at: sentAt },
       { onConflict: 'slot,file_name' }).select('file_name');
     if(r.error) throw r.error;
     if(!r.data || !r.data.length) throw new Error('database menolak menyimpan (jalankan ulang supabase_setup.sql)');
@@ -813,7 +817,11 @@ window.cloudSave = async function(slot, name, text){
       const r0 = await sb.from(TABLE).delete().eq('slot', slot).neq('file_name', name);
       if(r0.error) throw r0.error;
     }
-    say('✓ Tersimpan di cloud: ' + name + ' (' + Math.round(text.length / 1024) + ' KB)');
+    const chk = await sb.from(TABLE).select('uploaded_at').eq('slot', slot).eq('file_name', name).maybeSingle();
+    if(chk.error) throw chk.error;
+    if(!chk.data || Math.abs(new Date(chk.data.uploaded_at) - new Date(sentAt)) > 2000)
+      throw new Error('data di database tidak sama dengan yang di-upload (cek tabel csv_uploads)');
+    say('✓ Tersimpan & terverifikasi di cloud: ' + name + ' · ' + fmtT(sentAt) + ' (' + Math.round(text.length / 1024) + ' KB)');
   }catch(e){ say('✕ Gagal simpan: ' + (e.message || e), true); }
 };
 
@@ -833,7 +841,7 @@ window.cloudClear = async function(slot){
 
 async function loadAll(){
   say('Memuat data dari cloud…');
-  const q = await sb.from(TABLE).select('slot,file_name,content').neq('slot', 'sales').order('uploaded_at', { ascending: true });
+  const q = await sb.from(TABLE).select('slot,file_name,content,uploaded_at').neq('slot', 'sales').order('uploaded_at', { ascending: true });
   if(q.error){ say('✕ Gagal memuat: ' + q.error.message, true); return; }
   const snap = await sb.from('app_data').select('value').eq('key', 'sales').maybeSingle();
 
@@ -843,8 +851,10 @@ async function loadAll(){
 
   for(const slot of ['master', 'stock', 'target']){
     let ok = false;
-    for(const r of q.data.filter(d => d.slot === slot)){
-      try{ if(slot === 'stock') STORE.stockRaw = null; const info = fns[slot](parseCSV(r.content)); setStatus(slot, true, '✓ ' + info + ' (cloud)'); ok = true; n++; }
+    let rowsOf = q.data.filter(d => d.slot === slot);
+    if(slot === 'master' || slot === 'stock') rowsOf = rowsOf.slice(-1);      // hanya file terbaru
+    for(const r of rowsOf){
+      try{ if(slot === 'stock') STORE.stockRaw = null; const info = fns[slot](parseCSV(r.content)); setStatus(slot, true, '✓ ' + info + ' (cloud · ' + r.file_name + ' · ' + fmtT(r.uploaded_at) + ')'); ok = true; n++; }
       catch(e){ setStatus(slot, false, '✕ ' + r.file_name + ': ' + e.message); }
     }
     if(ok) showClear(slot);
