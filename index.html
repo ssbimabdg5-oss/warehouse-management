@@ -117,7 +117,7 @@
     <path d="M0 28 C 260 18, 520 34, 760 27 C 980 21, 1080 30, 1180 26 L1180 34 L0 34 Z" fill="var(--bg)"/>
   </svg>
 </div>
-<div class="subbar">Offline &middot; update by uploading your four CSV exports &middot; quantities in biggest UoM (cartons / DUS)</div>
+<div class="subbar">Online (Supabase) &middot; update by uploading your four CSV exports &middot; quantities in biggest UoM (cartons / DUS) &middot; <span id="syncbadge"></span></div>
 <div class="wrap">
 
   <div class="uploads">
@@ -527,7 +527,7 @@ function wire(which, fn){
       const file=files[idx++];
       const rd=new FileReader();
       rd.onload=()=>{
-        try{ lastInfo=fn(parseCSV(rd.result)); setStatus(which,true,'✓ '+lastInfo); }
+        try{ lastInfo=fn(parseCSV(rd.result)); setStatus(which,true,'✓ '+lastInfo); if(window.cloudSave)cloudSave(which,file.name,rd.result); }
         catch(err){ anyErr=true; setStatus(which,false,'✕ '+file.name+': '+err.message); }
         next();
       };
@@ -543,6 +543,7 @@ wire('master',loadMaster); wire('stock',loadStock); wire('sales',loadSales); wir
 function clearSlot(which){
   if(which==='sales'){ STORE.sales=null; STORE.salesDays=null; STORE.salesMinD=null; STORE.salesMaxD=null; STORE.salesFiles=0; syncPeriodUI(); }
   if(which==='target'){ STORE.target=null; }
+  if(window.cloudClear)cloudClear(which);
   setStatus(which,null,'Not loaded');
   document.getElementById('up-'+which).classList.remove('loaded','error');
   const clr=document.getElementById('clr-'+which); if(clr)clr.style.display='none';
@@ -770,6 +771,67 @@ $('demoBtn').addEventListener('click',()=>{
 });
 
 rebuild();
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* ===== SUPABASE INTEGRATION =====
+   Isi 2 nilai di bawah dari Supabase > Project Settings > API
+   (pakai "anon / publishable" key, JANGAN pakai service_role). */
+(function(){
+const SUPABASE_URL = 'https://YOUR-PROJECT-ID.supabase.co';
+const SUPABASE_KEY = 'YOUR-ANON-PUBLIC-KEY';
+const TABLE = 'csv_uploads';
+
+const $$ = id => document.getElementById(id);
+const say = (t, err) => { const b=$$('syncbadge'); b.textContent=t; b.style.color = err ? 'var(--danger)' : 'var(--hint)'; };
+
+if(!window.supabase || SUPABASE_URL.includes('YOUR-')){ say('Supabase belum dikonfigurasi (mode offline)', true); return; }
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+let ready = false;
+
+window.cloudSave = async function(slot, name, text){
+  if(!ready) return;
+  say('Menyimpan ' + name + '…');
+  try{
+    if(slot==='master' || slot==='stock'){            // slot tunggal: ganti file lama
+      const r0 = await sb.from(TABLE).delete().eq('slot', slot); if(r0.error) throw r0.error;
+    }
+    const r = await sb.from(TABLE).upsert(
+      { slot, file_name: name, content: text, uploaded_at: new Date().toISOString() },
+      { onConflict: 'slot,file_name' });
+    if(r.error) throw r.error;
+    say('✓ Tersimpan di cloud: ' + name);
+  }catch(e){ say('✕ Gagal simpan: ' + (e.message||e), true); }
+};
+
+window.cloudClear = async function(slot){
+  if(!ready) return;
+  const r = await sb.from(TABLE).delete().eq('slot', slot);
+  say(r.error ? '✕ Gagal hapus: ' + r.error.message : '✓ Data ' + slot + ' dihapus dari cloud', !!r.error);
+};
+
+async function loadAll(){
+  say('Memuat data dari cloud…');
+  const { data, error } = await sb.from(TABLE).select('slot,file_name,content').order('uploaded_at', { ascending: true });
+  if(error){ say('✕ Gagal memuat: ' + error.message, true); return; }
+  const fns = { master: loadMaster, stock: loadStock, sales: loadSales, target: loadTarget };
+  let n = 0;
+  for(const slot of ['master','stock','sales','target']){
+    let ok = false;
+    for(const r of data.filter(d => d.slot === slot)){
+      try{ const info = fns[slot](parseCSV(r.content)); setStatus(slot, true, '✓ ' + info + ' (cloud)'); ok = true; n++; }
+      catch(e){ setStatus(slot, false, '✕ ' + r.file_name + ': ' + e.message); }
+    }
+    if(ok){ const c = $$('clr-' + slot); if(c) c.style.display = 'inline'; }
+  }
+  rebuild();
+  say(n ? '✓ ' + n + ' file dimuat dari cloud' : 'Cloud masih kosong — silakan upload CSV');
+}
+
+ready = true;
+loadAll();
+})();
 </script>
 </body>
 </html>
