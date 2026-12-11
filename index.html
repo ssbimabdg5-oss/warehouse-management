@@ -36,6 +36,7 @@
   /* branch tabs */
   .branchbar{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 16px}
   .branchbar button{padding:8px 17px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--text);font-size:13.5px;cursor:pointer;font-weight:500}
+  .branchbar button.all-tab{font-weight:700;border-style:dashed}
   .branchbar button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
   .branchbar button:disabled{opacity:.4;cursor:not-allowed}
   /* params */
@@ -147,6 +148,7 @@
   </div>
 
   <div class="branchbar" id="branchbar"></div>
+  <div class="note" id="allnote" style="display:none;margin:-8px 0 14px"></div>
 
   <div class="params">
     <div><div class="rng"><span>Warehouse capacity</span><b id="cap-out">12,000</b></div><input type="range" id="cap" min="2000" max="40000" step="500" value="12000"></div>
@@ -551,6 +553,7 @@ function clearSlot(which){
 ['sales','target'].forEach(w=>{ const a=document.getElementById('clr-'+w); if(a)a.addEventListener('click',ev=>{ev.preventDefault();clearSlot(w);}); });
 
 /* ---------- assemble per-branch product rows ---------- */
+const ALL_KEY='ALL DEPO';
 let BRANCHES=[], curBranch=null, ROWS=[], sortKey='wh', sortDir=-1;
 
 function allBranches(){
@@ -593,7 +596,23 @@ function syncPeriodUI(){
   if(STORE.salesDays){ info.textContent='detected '+STORE.salesDays+' days from invoice dates'; }
   else if(STORE.sales){ info.textContent='no dates found — type a number'; }
 }
+function realBranches(){ return BRANCHES.filter(b=>b!=='All items'); }
 function buildBranch(br){
+  if(br!==ALL_KEY) return buildBranchOne(br);
+  // ALL DEPO = jumlah seluruh depo, per produk
+  const map=new Map();
+  realBranches().forEach(b=>{
+    buildBranchOne(b).forEach(d=>{
+      let a=map.get(d.sku);
+      if(!a){ a={sku:d.sku,brand:d.brand,fc:0,tgt:0,nkaNum:0,stock:null,hasStock:false}; map.set(d.sku,a); }
+      if(!a.brand&&d.brand)a.brand=d.brand;
+      a.fc+=d.fc; a.tgt+=d.tgt; a.nkaNum+=d.fc*d.nka;
+      if(d.hasStock){ a.hasStock=true; a.stock=(a.stock||0)+d.stock; }
+    });
+  });
+  return [...map.values()].map(a=>({sku:a.sku,brand:a.brand,fc:a.fc,tgt:a.tgt,nka:a.fc>0?a.nkaNum/a.fc:0,stock:a.stock,hasStock:a.hasStock}));
+}
+function buildBranchOne(br){
   const perdays=effectiveDays();
   const sm=STORE.sales?STORE.sales.get(br):null;
   const km=STORE.stock?STORE.stock.get(br):null;
@@ -646,9 +665,11 @@ function rebuild(){
   BRANCHES=allBranches();
   const bb=$('branchbar'); bb.innerHTML='';
   if(BRANCHES.length===0){ curBranch=null; render(); return; }
-  if(!BRANCHES.includes(curBranch)) curBranch=BRANCHES[0];
-  BRANCHES.forEach(b=>{ const btn=document.createElement('button'); btn.textContent=b;
-    if(b===curBranch)btn.className='active';
+  const TABS=[...BRANCHES]; if(realBranches().length>=2) TABS.push(ALL_KEY);   // tab total semua depo, di samping depo-depo
+  if(!TABS.includes(curBranch)) curBranch=TABS[0];
+  TABS.forEach(b=>{ const btn=document.createElement('button'); btn.textContent=b;
+    if(b===ALL_KEY)btn.classList.add('all-tab');
+    if(b===curBranch)btn.classList.add('active');
     btn.onclick=()=>{curBranch=b;[...bb.children].forEach(c=>c.classList.toggle('active',c.textContent===b));buildBrandFilter();render();};
     bb.appendChild(btn); });
   buildBrandFilter(); render();
@@ -662,8 +683,11 @@ function buildBrandFilter(){
   bf.value=cur;
 }
 function render(){
-  const cap=+$('cap').value,lt=+$('lt').value,sf=+$('sf').value,basis=$('basis').value;
-  $('cap-out').textContent=cap.toLocaleString();$('lt-out').textContent=lt;$('sf-out').textContent=sf;
+  const isAll=(curBranch===ALL_KEY), nDepo=realBranches().length, capIn=+$('cap').value, cap=capIn*(isAll?nDepo:1), lt=+$('lt').value,sf=+$('sf').value,basis=$('basis').value;
+  $('cap-out').textContent=capIn.toLocaleString();$('lt-out').textContent=lt;$('sf-out').textContent=sf;
+  const an=$('allnote');
+  if(isAll){ an.style.display='block'; an.textContent='ALL DEPO = total '+nDepo+' depo ('+realBranches().join(', ')+'). Stock, forecast & target dijumlahkan; kapasitas gudang = '+nDepo+' × '+capIn.toLocaleString()+' = '+cap.toLocaleString()+'.'; }
+  else an.style.display='none';
   const tb=$('tbody'), emptyEl=$('empty');
   tb.innerHTML='';
   if(!curBranch){ emptyEl.style.display='block'; ['kpi-n','kpi-po','kpi-risk'].forEach(i=>$(i).textContent='0'); $('kpi-stock').textContent='0';$('kpi-cap').textContent='0%';$('kpi-pounits').textContent='0'; return; }
